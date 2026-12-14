@@ -88,7 +88,7 @@ def _keep_version(uid):
 
 @app.errorhandler(404)
 def not_found(err):
-    return render_template("portfolio_missing.html"), 404
+    return render_template("404.html"), 404
 
 
 # ---------- Public pages ----------
@@ -206,8 +206,9 @@ def resend_otp():
         flash("We could not send a new code. Try again.", "error")
         return redirect(url_for("verify_otp"))
 
-    pending.update(otp_mac=_otp_mac(pending["email"], otp), expires=time.time() + OTP_TTL,
-                   attempts=0, last_sent=time.time())
+    # Attempts are not reset here, so the limit applies to the whole registration.
+    pending.update(otp_mac=_otp_mac(pending["email"], otp),
+                   expires=time.time() + OTP_TTL, last_sent=time.time())
     session["pending"] = pending
     flash("A new code has been sent.", "success")
     return redirect(url_for("verify_otp"))

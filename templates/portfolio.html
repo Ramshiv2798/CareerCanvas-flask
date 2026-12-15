@@ -3,6 +3,9 @@
 {% block title %}{{ resume['full_name'] }} | Portfolio{% endblock %}
 
 {% block content %}
+{% if preview %}
+<p class="muted no-print">Preview only. This is what visitors see when the public link is on. Your email is never shown.</p>
+{% endif %}
 <div class="card">
     {% include "_resume_body.html" %}
 </div>

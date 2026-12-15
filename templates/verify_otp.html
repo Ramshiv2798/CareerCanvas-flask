@@ -8,14 +8,16 @@
     <p>Enter the 6-digit code sent to <strong>{{ email }}</strong>. The code expires in 3 minutes.</p>
 
     <form method="post" action="{{ url_for('verify_otp') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Verification code
             <input type="text" name="otp" inputmode="numeric" pattern="[0-9]{6}"
-                   maxlength="6" required autofocus>
+                   maxlength="6" autocomplete="one-time-code" required autofocus>
         </label>
         <button type="submit" class="btn">Verify</button>
     </form>
 
     <form method="post" action="{{ url_for('resend_otp') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-small btn-outline">Resend code</button>
     </form>
 </div>

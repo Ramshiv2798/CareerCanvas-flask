@@ -12,6 +12,7 @@
             <li>
                 <span>{{ v['created_at'] }}</span>
                 <form method="post" action="{{ url_for('restore_version', version_id=v['id']) }}" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-small btn-outline">Restore</button>
                 </form>
             </li>

@@ -2,6 +2,7 @@ import os
 import secrets
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 from functools import wraps
 
@@ -11,10 +12,11 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from config import Config, EmailTemplates
 from database import get_user_by_id
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESET_SALT = "password-reset"
 RESET_MAX_AGE = 30 * 60  # 30 minutes
 OTP_TTL = 3 * 60         # 3 minutes
-OTP_MAX_ATTEMPTS = 5
+OTP_MAX_ATTEMPTS = 5     # wrong guesses per registration, across resends
 
 
 def login_required(view):
@@ -35,10 +37,14 @@ def is_valid_email(email):
 
 def send_email(to_address, subject, body):
     if os.getenv("EMAIL_DEV_MODE") == "1":
-        # Development only: print the message instead of sending it.
         if os.getenv("APP_ENV") == "production":
             raise RuntimeError("EMAIL_DEV_MODE cannot be used in production.")
-        print(f"\n----- DEV EMAIL -----\nTo: {to_address}\nSubject: {subject}\n{body}\n---------------------\n")
+        # Saved to a local file, not printed, so codes and links stay out of logs.
+        outbox = os.path.join(BASE_DIR, "dev_mail")
+        os.makedirs(outbox, exist_ok=True)
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}.txt"
+        with open(os.path.join(outbox, name), "w", encoding="utf-8") as f:
+            f.write(f"To: {to_address}\nSubject: {subject}\n\n{body}\n")
         return
 
     if not Config.FROM_EMAIL or not Config.EMAIL_APP_PASSWORD:

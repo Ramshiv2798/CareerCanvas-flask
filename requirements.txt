@@ -1,4 +1,6 @@
 Flask
+Flask-WTF
 python-dotenv
 reportlab
 itsdangerous
+gunicorn

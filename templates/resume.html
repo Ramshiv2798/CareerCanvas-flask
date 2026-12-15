@@ -17,16 +17,33 @@
 </div>
 
 <div class="card no-print share-card">
-    <h3>Public portfolio link</h3>
+    <h3>Public portfolio</h3>
+    <p class="muted">Visitors with the link can see your name, headline, location, summary, and all sections. Your email is never shown. Your phone number is hidden unless you tick the box below.</p>
+
     <form method="post" action="{{ url_for('share_portfolio') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
         {% if resume['public_slug'] %}
-            <p>Anyone with this link can view your resume without logging in:</p>
-            <p><a href="{{ url_for('public_portfolio', slug=resume['public_slug'], _external=True) }}">{{ url_for('public_portfolio', slug=resume['public_slug'], _external=True) }}</a></p>
-            <button type="submit" name="enable" value="0" class="btn btn-outline">Turn off public link</button>
+            <p>Public link (active):
+                <a href="{{ url_for('public_portfolio', slug=resume['public_slug'], _external=True) }}">{{ url_for('public_portfolio', slug=resume['public_slug'], _external=True) }}</a>
+            </p>
         {% else %}
-            <p class="muted">Create a link that shows your resume without logging in.</p>
+            <p class="muted">Sharing is off. No one can see your portfolio.</p>
+        {% endif %}
+
+        <label class="checkbox-row">
+            <input type="checkbox" name="show_phone" value="1" {% if resume['show_phone'] %}checked{% endif %}>
+            Show my phone number on the public page
+        </label>
+
+        {% if resume['public_slug'] %}
+            <button type="submit" name="enable" value="1" class="btn">Save settings</button>
+            <button type="submit" name="enable" value="0" class="btn btn-danger">Turn off public link</button>
+        {% else %}
             <button type="submit" name="enable" value="1" class="btn">Create public link</button>
         {% endif %}
     </form>
+
+    <p><a href="{{ url_for('public_preview') }}" target="_blank" rel="noopener">Preview what visitors will see</a></p>
 </div>
 {% endblock %}

@@ -1,4 +1,5 @@
-﻿import os
+﻿import json
+import os
 import sqlite3
 
 from dotenv import load_dotenv
@@ -10,10 +11,11 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATABASE = os.path.join(BASE_DIR, f"{os.getenv('DB_NAME', 'resume')}.db")
 
 RESUME_FIELDS = ["full_name", "headline", "phone", "location", "summary", "template"]
+RESUME_LIMITS = {"full_name": 100, "headline": 150, "phone": 30,
+                 "location": 100, "summary": 2000}
 TEMPLATES = ("classic", "modern", "minimal")
 MAX_VERSIONS = 20
 
-# Each section: the form fields in order, and the field that must be filled in.
 SECTIONS = {
     "education": {
         "label": "Education", "required": "school",
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS resumes (
     summary TEXT DEFAULT '',
     template TEXT NOT NULL DEFAULT 'classic',
     public_slug TEXT,
+    show_phone INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS resume_versions (
@@ -86,6 +89,19 @@ CREATE TABLE IF NOT EXISTS resume_versions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     snapshot TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS registration_challenges (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    otp_mac TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resend_count INTEGER NOT NULL DEFAULT 0,
+    window_started_at REAL NOT NULL,
+    last_sent_at REAL NOT NULL,
+    created_at REAL NOT NULL
 );
 """ + "".join(_section_table_sql(t, s["cols"]) for t, s in SECTIONS.items())
 
@@ -105,12 +121,14 @@ def close_db(exc=None):
 
 
 def _migrate(conn):
-    # Adds columns to databases created by earlier versions of the app.
+    # Upgrades databases created by earlier versions of the app.
     existing = [row[1] for row in conn.execute("PRAGMA table_info(resumes)")]
     if "template" not in existing:
         conn.execute("ALTER TABLE resumes ADD COLUMN template TEXT NOT NULL DEFAULT 'classic'")
     if "public_slug" not in existing:
         conn.execute("ALTER TABLE resumes ADD COLUMN public_slug TEXT")
+    if "show_phone" not in existing:
+        conn.execute("ALTER TABLE resumes ADD COLUMN show_phone INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_resumes_public_slug ON resumes(public_slug)")
 
 
@@ -147,7 +165,68 @@ def update_password(user_id, password_hash):
     db.commit()
 
 
-# ---------- Resume (personal details) ----------
+# ---------- Registration challenges (stored in SQLite) ----------
+
+def create_challenge(cid, name, email, password_hash, otp_mac, expires_at, now):
+    db = get_db()
+    db.execute(
+        """INSERT INTO registration_challenges
+           (id, name, email, password_hash, otp_mac, expires_at, attempts,
+            resend_count, window_started_at, last_sent_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+        (cid, name, email, password_hash, otp_mac, expires_at, now, now, now),
+    )
+    db.commit()
+
+
+def get_challenge(cid):
+    if not cid:
+        return None
+    row = get_db().execute("SELECT * FROM registration_challenges WHERE id = ?", (cid,)).fetchone()
+    return dict(row) if row else None
+
+
+def record_attempt(cid):
+    """Counts one wrong or right guess. Returns the new total."""
+    db = get_db()
+    db.execute("UPDATE registration_challenges SET attempts = attempts + 1 WHERE id = ?", (cid,))
+    db.commit()
+    row = db.execute("SELECT attempts FROM registration_challenges WHERE id = ?", (cid,)).fetchone()
+    return row["attempts"] if row else None
+
+
+def update_challenge_code(cid, otp_mac, expires_at, last_sent_at, resend_count, window_started_at):
+    # Attempts are not changed here, so the limit covers the whole registration.
+    db = get_db()
+    db.execute(
+        """UPDATE registration_challenges
+           SET otp_mac = ?, expires_at = ?, last_sent_at = ?,
+               resend_count = ?, window_started_at = ?
+           WHERE id = ?""",
+        (otp_mac, expires_at, last_sent_at, resend_count, window_started_at, cid),
+    )
+    db.commit()
+
+
+def delete_challenge(cid):
+    db = get_db()
+    db.execute("DELETE FROM registration_challenges WHERE id = ?", (cid,))
+    db.commit()
+
+
+def delete_challenges_for_email(email):
+    db = get_db()
+    db.execute("DELETE FROM registration_challenges WHERE email = ?", (email,))
+    db.commit()
+
+
+def delete_expired_challenges(now):
+    db = get_db()
+    db.execute("DELETE FROM registration_challenges WHERE expires_at < ?", (now,))
+    db.commit()
+
+
+# ---------- Resume and sharing ----------
 
 def get_resume(user_id):
     row = get_db().execute("SELECT * FROM resumes WHERE user_id = ?", (user_id,)).fetchone()
@@ -161,26 +240,39 @@ def get_resume_by_slug(slug):
     return dict(row) if row else None
 
 
-def save_resume(user_id, data):
-    db = get_db()
+def _upsert_resume_sql():
     cols = ", ".join(RESUME_FIELDS)
     marks = ", ".join(["?"] * len(RESUME_FIELDS))
     updates = ", ".join(f"{f} = excluded.{f}" for f in RESUME_FIELDS)
-    db.execute(
-        f"""INSERT INTO resumes (user_id, {cols}, updated_at)
-            VALUES (?, {marks}, CURRENT_TIMESTAMP)
-            ON CONFLICT(user_id) DO UPDATE SET {updates}, updated_at = CURRENT_TIMESTAMP""",
-        [user_id, *[data[f] for f in RESUME_FIELDS]],
-    )
-    db.commit()
+    return (f"INSERT INTO resumes (user_id, {cols}, updated_at) "
+            f"VALUES (?, {marks}, CURRENT_TIMESTAMP) "
+            f"ON CONFLICT(user_id) DO UPDATE SET {updates}, updated_at = CURRENT_TIMESTAMP")
 
 
-def set_public_slug(user_id, slug):
-    """Returns False if the user has not saved a resume yet."""
+def save_resume(user_id, data):
     db = get_db()
-    cursor = db.execute("UPDATE resumes SET public_slug = ? WHERE user_id = ?", (slug, user_id))
+    db.execute(_upsert_resume_sql(), [user_id, *[data[f] for f in RESUME_FIELDS]])
     db.commit()
-    return cursor.rowcount > 0
+
+
+def set_sharing(user_id, enabled, show_phone, new_slug):
+    """Turns sharing on or off. Returns False if the user has no saved resume."""
+    db = get_db()
+    if enabled:
+        # Keeps the existing link when only the phone setting changes.
+        cur = db.execute(
+            "UPDATE resumes SET public_slug = COALESCE(public_slug, ?), show_phone = ? "
+            "WHERE user_id = ?",
+            (new_slug, 1 if show_phone else 0, user_id),
+        )
+    else:
+        # Clearing the slug makes the old link stop working immediately.
+        cur = db.execute(
+            "UPDATE resumes SET public_slug = NULL, show_phone = 0 WHERE user_id = ?",
+            (user_id,),
+        )
+    db.commit()
+    return cur.rowcount > 0
 
 
 # ---------- Structured sections ----------
@@ -216,35 +308,58 @@ def insert_section_item(table, user_id, data):
     db.commit()
 
 
+def update_section_row(table, user_id, item_id, data):
+    """Returns False if the entry does not exist or belongs to another user."""
+    _check(table)
+    cols = SECTIONS[table]["cols"]
+    sets = ", ".join(f"{c} = ?" for c in cols)
+    values = [str(data.get(c, "")).strip() for c in cols]
+    db = get_db()
+    cur = db.execute(f"UPDATE {table} SET {sets} WHERE id = ? AND user_id = ?",
+                     [*values, item_id, user_id])
+    db.commit()
+    return cur.rowcount > 0
+
+
 def remove_section_item(table, user_id, item_id):
     _check(table)
     db = get_db()
-    # Filtering by user_id means users can only delete their own entries.
     db.execute(f"DELETE FROM {table} WHERE id = ? AND user_id = ?", (item_id, user_id))
     db.commit()
 
 
 # ---------- Version history ----------
 
-def take_snapshot(user_id):
-    resume = get_resume(user_id)
-    snap = {"resume": {f: resume.get(f, "") for f in RESUME_FIELDS} if resume else None}
+def _read_snapshot(conn, user_id):
+    row = conn.execute("SELECT * FROM resumes WHERE user_id = ?", (user_id,)).fetchone()
+    snap = {"resume": {f: (row[f] or "") for f in RESUME_FIELDS} if row else None}
     for table, spec in SECTIONS.items():
-        snap[table] = [{c: item[c] for c in spec["cols"]} for item in list_section(table, user_id)]
+        cols = ", ".join(spec["cols"])
+        rows = conn.execute(
+            f"SELECT {cols} FROM {table} WHERE user_id = ? ORDER BY position, id", (user_id,)
+        ).fetchall()
+        snap[table] = [{c: r[c] for c in spec["cols"]} for r in rows]
     return snap
+
+
+def take_snapshot(user_id):
+    return _read_snapshot(get_db(), user_id)
+
+
+def _prune_versions(conn, user_id):
+    conn.execute(
+        """DELETE FROM resume_versions WHERE user_id = ? AND id NOT IN (
+               SELECT id FROM resume_versions WHERE user_id = ?
+               ORDER BY id DESC LIMIT ?)""",
+        (user_id, user_id, MAX_VERSIONS),
+    )
 
 
 def save_version(user_id, snapshot_json):
     db = get_db()
     db.execute("INSERT INTO resume_versions (user_id, snapshot) VALUES (?, ?)",
                (user_id, snapshot_json))
-    # Keep only the newest MAX_VERSIONS versions for this user.
-    db.execute(
-        """DELETE FROM resume_versions WHERE user_id = ? AND id NOT IN (
-               SELECT id FROM resume_versions WHERE user_id = ?
-               ORDER BY id DESC LIMIT ?)""",
-        (user_id, user_id, MAX_VERSIONS),
-    )
+    _prune_versions(db, user_id)
     db.commit()
 
 
@@ -263,16 +378,54 @@ def get_version(user_id, version_id):
     ).fetchone()
 
 
-def replace_sections(user_id, snapshot):
-    db = get_db()
+def _write_snapshot(conn, user_id, snap):
+    if not isinstance(snap, dict):
+        raise ValueError("Invalid version data.")
+
+    resume = snap.get("resume")
+    if resume is None:
+        conn.execute("DELETE FROM resumes WHERE user_id = ?", (user_id,))
+    else:
+        if not isinstance(resume, dict):
+            raise ValueError("Invalid resume data in version.")
+        clean = {f: str(resume.get(f) or "")[:RESUME_LIMITS.get(f, 200)] for f in RESUME_FIELDS}
+        if clean["template"] not in TEMPLATES:
+            clean["template"] = "classic"
+        conn.execute(_upsert_resume_sql(), [user_id, *[clean[f] for f in RESUME_FIELDS]])
+
     for table, spec in SECTIONS.items():
-        db.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
-        items = snapshot.get(table)
+        conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+        items = snap.get(table)
         if not isinstance(items, list):
             continue
         for position, item in enumerate(items):
             if not isinstance(item, dict):
                 continue
             values = [str(item.get(c) or "")[:field_max_len(c)] for c in spec["cols"]]
-            db.execute(_insert_sql(table), [user_id, *values, position])
-    db.commit()
+            conn.execute(_insert_sql(table), [user_id, *values, position])
+
+
+def restore_snapshot(user_id, snap):
+    """
+    Saves the current state as a version, then replaces the resume and its
+    sections. Everything happens in one transaction: if any step fails, nothing
+    changes. Public link settings are not part of a version and are left alone.
+    """
+    conn = sqlite3.connect(DATABASE, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        current = _read_snapshot(conn, user_id)
+        if current["resume"] is not None or any(current[t] for t in SECTIONS):
+            conn.execute("INSERT INTO resume_versions (user_id, snapshot) VALUES (?, ?)",
+                         (user_id, json.dumps(current)))
+            _prune_versions(conn, user_id)
+        _write_snapshot(conn, user_id, snap)
+        conn.execute("COMMIT")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()

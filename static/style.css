@@ -253,7 +253,7 @@ main > h2 {
     font-size: 1.5rem;
 }
 
-/* ---------- Forms ---------- */
+/* ---------- Forms: resume pages (labels use the .field class) ---------- */
 .form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -292,23 +292,70 @@ main > h2 {
     min-height: 90px;
 }
 
+/* ---------- Forms: auth pages (plain labels inside .form-card) ---------- */
+.form-card label {
+    display: block;
+    margin-bottom: 14px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #374151;
+}
+
+.form-card input,
+.form-card select,
+.form-card textarea {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--input-border);
+    border-radius: 8px;
+    background: #fff;
+    font: inherit;
+    font-size: 0.97rem;
+    font-weight: 400;
+    color: var(--text);
+}
+
+.form-card input[name="otp"] {
+    text-align: center;
+    font-size: 1.5rem;
+    letter-spacing: 0.5rem;
+    font-weight: 700;
+}
+
+.form-card .btn {
+    margin-top: 8px;
+}
+
+/* Focus style for every form field */
 .field input:focus,
 .field textarea:focus,
-.field select:focus {
+.field select:focus,
+.form-card input:focus,
+.form-card select:focus,
+.form-card textarea:focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
 }
 
-/* Auth forms: one column, full-width fields */
-.form-card .field + .field {
-    margin-top: 14px;
+/* Checkbox inside a form (for example, "show phone number") */
+.checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    margin: 12px 0;
 }
 
-.form-card .btn {
-    margin-top: 16px;
+.checkbox-row input {
+    display: inline-block;
+    width: auto;
+    margin: 0;
 }
 
+/* ---------- Dashed box for "Add" forms ---------- */
 .section-add {
     margin-top: 18px;
     padding: 18px;
@@ -329,16 +376,46 @@ main > h2 {
 }
 
 .entry-list li {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 0;
+    padding: 12px 0;
     border-bottom: 1px solid var(--border);
 }
 
 .entry-list li:last-child {
     border-bottom: none;
+}
+
+.entry-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.entry-actions {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+
+/* Edit button opens the edit form underneath the entry */
+.edit-toggle {
+    width: 100%;
+}
+
+.edit-toggle summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-block;
+}
+
+.edit-toggle summary::-webkit-details-marker {
+    display: none;
+}
+
+.edit-toggle[open] .section-add {
+    margin-top: 12px;
 }
 
 /* ---------- Dashboard menu ---------- */
@@ -436,7 +513,11 @@ main > h2 {
     margin-top: 24px;
 }
 
-/* Templates */
+.share-card p {
+    margin-bottom: 8px;
+}
+
+/* ---------- Resume templates ---------- */
 .tpl-modern h1 {
     background: #0f766e;
     color: #fff;
@@ -461,7 +542,7 @@ main > h2 {
     font-size: 0.85rem;
 }
 
-/* ---------- Auth and hero ---------- */
+/* ---------- Hero (home page) ---------- */
 .hero {
     text-align: center;
     padding: 70px 20px;
@@ -516,8 +597,7 @@ main > h2 {
     .hero h1 {
         font-size: 1.8rem;
     }
-    .entry-list li {
+    .entry-head {
         flex-direction: column;
-        align-items: flex-start;
     }
 }

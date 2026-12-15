@@ -383,9 +383,7 @@ def _write_snapshot(conn, user_id, snap):
         raise ValueError("Invalid version data.")
 
     resume = snap.get("resume")
-    if resume is None:
-        conn.execute("DELETE FROM resumes WHERE user_id = ?", (user_id,))
-    else:
+    if resume is not None:
         if not isinstance(resume, dict):
             raise ValueError("Invalid resume data in version.")
         clean = {f: str(resume.get(f) or "")[:RESUME_LIMITS.get(f, 200)] for f in RESUME_FIELDS}
@@ -403,7 +401,6 @@ def _write_snapshot(conn, user_id, snap):
                 continue
             values = [str(item.get(c) or "")[:field_max_len(c)] for c in spec["cols"]]
             conn.execute(_insert_sql(table), [user_id, *values, position])
-
 
 def restore_snapshot(user_id, snap):
     """
